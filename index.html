@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Supra Drift Arena</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+  body, html { width: 100%; height: 100%; overflow: hidden; background: #141418; font-family: 'Segoe UI', Tahoma, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+
+  #hud {
+    position: fixed; top: 15px; left: 15px; z-index: 10;
+    background: rgba(15, 15, 22, 0.8); border: 2px solid #ff5500;
+    border-radius: 12px; padding: 12px 18px; color: #fff;
+    box-shadow: 0 4px 15px rgba(255, 85, 0, 0.3); pointer-events: none;
+  }
+  #hud h1 { font-size: 16px; color: #ff6a00; letter-spacing: 1px; margin-bottom: 4px; }
+  .stat { font-size: 15px; font-weight: bold; margin: 2px 0; }
+  #drift-combo { color: #00ffcc; font-size: 18px; height: 22px; text-shadow: 0 0 8px #00ffcc; }
+
+  #controls-info {
+    position: fixed; top: 15px; right: 15px; z-index: 10;
+    background: rgba(15, 15, 22, 0.75); color: #ccc; font-size: 12px;
+    padding: 8px 12px; border-radius: 8px; pointer-events: none; text-align: right;
+  }
+
+  .touch-panel {
+    position: fixed; bottom: 20px; z-index: 20; display: flex; gap: 12px;
+  }
+  #left-controls { left: 20px; }
+  #right-controls { right: 20px; }
+
+  .btn {
+    width: 68px; height: 68px; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.14); border: 2px solid rgba(255, 255, 255, 0.45);
+    color: #fff; font-size: 20px; font-weight: bold;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(4px);
+  }
+  .btn:active, .btn.active { background: rgba(255, 102, 0, 0.65); border-color: #ff6600; transform: scale(0.94); }
+  #btn-drift { width: 74px; height: 74px; border-color: #00ffcc; color: #00ffcc; font-size: 14px; }
+  #btn-gas { border-color: #44ff44; color: #44ff44; }
+  #btn-brake { border-color: #ff4444; color: #ff4444; }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <h1>TOYOTA SUPRA MK4</h1>
+  <div class="stat">DRİFT PUANI: <span id="score">0</span></div>
+  <div id="drift-combo"></div>
+  <div class="stat" style="font-size:13px; color:#aaa;">HIZ: <span id="speed">0</span> KM/S</div>
+</div>
+
+<div id="controls-info">
+  PC: W A S D / Yön Tuşları<br>El Freni (Drift): BOŞLUK (Space)
+</div>
+
+<div id="left-controls" class="touch-panel">
+  <div class="btn" id="btn-left">◀</div>
+  <div class="btn" id="btn-right">▶</div>
+</div>
+
+<div id="right-controls" class="touch-panel">
+  <div class="btn" id="btn-drift">DRİFT</div>
+  <div class="btn" id="btn-brake">FREN</div>
+  <div class="btn" id="btn-gas">GAZ</div>
+</div>
+
+<canvas id="game"></canvas>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Büyük Harita Ayarları (3600x3600)
+const MAP_SIZE = 3600;
+const skidMarks = [];
+const MAX_SKIDS = 900;
+const smokes = [];
+
+// Supra Fizik ve Özellikleri
+const car = {
+  x: MAP_SIZE / 2,
+  y: MAP_SIZE / 2,
+  vx: 0,
+  vy: 0,
+  angle: -Math.PI / 2,
+  angularVel: 0,
+  width: 26,
+  height: 52,
+  score: 0,
+  currentDrift: 0
+};
+
+// Harita Üzerindeki Pist ve Drift Alanları
+const circles = [
+  { x: 1800, y: 1800, r: 420, color: '#2b2b35' },
+  { x: 900, y: 900, r: 320, color: '#2b2b35' },
+  { x: 2700, y: 900, r: 320, color: '#2b2b35' },
+  { x: 900, y: 2700, r: 320, color: '#2b2b35' },
+  { x: 2700, y: 2700, r: 320, color: '#2b2b35' }
+];
+
+const obstacles = [
+  { x: 1800, y: 1800, r: 95 },
+  { x: 900, y: 900, r: 75 },
+  { x: 2700, y: 900, r: 75 },
+  { x: 900, y: 2700, r: 75 },
+  { x: 2700, y: 2700, r: 75 }
+];
+
+// Kontroller
+const keys = { up: false, down: false, left: false, right: false, drift: false };
+
+window.addEventListener('keydown', e => {
+  if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = true;
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = true;
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+  if (e.code === 'Space') keys.drift = true;
+});
+
+window.addEventListener('keyup', e => {
+  if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = false;
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = false;
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+  if (e.code === 'Space') keys.drift = false;
+});
+
+function bindTouch(id, keyName) {
+  const el = document.getElementById(id);
+  const start = (e) => { e.preventDefault(); keys[keyName] = true; el.classList.add('active'); };
+  const end = (e) => { e.preventDefault(); keys[keyName] = false; el.classList.remove('active'); };
+  el.addEventListener('touchstart', start, { passive: false });
+  el.addEventListener('touchend', end, { passive: false });
+  el.addEventListener('touchcancel', end, { passive: false });
+  el.addEventListener('mousedown', start);
+  el.addEventListener('mouseup', end);
+  el.addEventListener('mouseleave', end);
+}
+
+bindTouch('btn-left', 'left');
+bindTouch('btn-right', 'right');
+bindTouch('btn-gas', 'up');
+bindTouch('btn-brake', 'down');
+bindTouch('btn-drift', 'drift');
+
+function update() {
+  const forwardX = Math.cos(car.angle);
+  const forwardY = Math.sin(car.angle);
+  const rightX = -forwardY;
+  const rightY = forwardX;
+
+  let forwardSpeed = car.vx * forwardX + car.vy * forwardY;
+  let lateralSpeed = car.vx * rightX + car.vy * rightY;
+
+  // Gaz ve Fren
+  if (keys.up) {
+    forwardSpeed += 0.34;
+  } else if (keys.down) {
+    forwardSpeed -= 0.26;
+  } else {
+    forwardSpeed *= 0.985;
+  }
+
+  // Maksimum hız sınırı
+  if (forwardSpeed > 15) forwardSpeed = 15;
+  if (forwardSpeed < -6) forwardSpeed = -6;
+
+  // Direksiyon ve Drift Fiziği
+  const speedFactor = Math.min(Math.abs(forwardSpeed) / 4, 1);
+  const dir = forwardSpeed >= -0.1 ? 1 : -1;
+  const turnRate = keys.drift ? 0.068 : 0.048;
+
+  if (keys.left) car.angle -= turnRate * speedFactor * dir;
+  if (keys.right) car.angle += turnRate * speedFactor * dir;
+
+  // Yanal tutunma (Drift tuşuna basınca arka kayar)
+  const grip = keys.drift ? 0.955 : 0.87;
+  lateralSpeed *= grip;
+
+  const newForwardX = Math.cos(car.angle);
+  const newForwardY = Math.sin(car.angle);
+  const newRightX = -newForwardY;
+  const newRightY = newForwardX;
+
+  car.vx = newForwardX * forwardSpeed + newRightX * lateralSpeed;
+  car.vy = newForwardY * forwardSpeed + newRightY * lateralSpeed;
+
+  car.x += car.vx;
+  car.y += car.vy;
+
+  // Harita Sınırları
+  const margin = 40;
+  if (car.x < margin) { car.x = margin; car.vx *= -0.5; }
+  if (car.x > MAP_SIZE - margin) { car.x = MAP_SIZE - margin; car.vx *= -0.5; }
+  if (car.y < margin) { car.y = margin; car.vy *= -0.5; }
+  if (car.y > MAP_SIZE - margin) { car.y = MAP_SIZE - margin; car.vy *= -0.5; }
+
+  // Göbek engellerine çarpma kontrolü
+  for (const obs of obstacles) {
+    const dx = car.x - obs.x;
+    const dy = car.y - obs.y;
+    const dist = Math.hypot(dx, dy);
+    const minDist = obs.r + 22;
+    if (dist < minDist) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      car.x = obs.x + nx * minDist;
+      car.y = obs.y + ny * minDist;
+      car.vx *= 0.4;
+      car.vy *= 0.4;
+    }
+  }
+
+  // Drift tespiti, lastik izi ve duman
+  const isDrifting = Math.abs(lateralSpeed) > 2.2 && Math.abs(forwardSpeed) > 3;
+  if (isDrifting) {
+    car.currentDrift += Math.round(Math.abs(lateralSpeed) * 2.5);
+    const rearX = car.x - newForwardX * 18;
+    const rearY = car.y - newForwardY * 18;
+    skidMarks.push({
+      x1: rearX - newRightX * 9, y1: rearY - newRightY * 9,
+      x2: rearX + newRightX * 9, y2: rearY + newRightY * 9
+    });
+    if (skidMarks.length > MAX_SKIDS) skidMarks.shift();
+
+    if (Math.random() < 0.6) {
+      smokes.push({
+        x: rearX + (Math.random() - 0.5) * 14,
+        y: rearY + (Math.random() - 0.5) * 14,
+        r: 6 + Math.random() * 6,
+        alpha: 0.45
+      });
+    }
+  } else if (car.currentDrift > 0) {
+    car.score += car.currentDrift;
+    car.currentDrift = 0;
+  }
+
+  for (let i = smokes.length - 1; i >= 0; i--) {
+    smokes[i].r += 0.35;
+    smokes[i].alpha -= 0.015;
+    if (smokes[i].alpha <= 0) smokes.splice(i, 1);
+  }
+
+  // HUD Güncelleme
+  document.getElementById('score').textContent = (car.score + car.currentDrift).toLocaleString('tr-TR');
+  document.getElementById('drift-combo').textContent = car.currentDrift > 0 ? `+${car.currentDrift} DRİFT!` : '';
+  document.getElementById('speed').textContent = Math.round(Math.hypot(car.vx, car.vy) * 16);
+}
+
+function drawSupra() {
+  ctx.save();
+  ctx.translate(car.x, car.y);
+  ctx.rotate(car.angle);
+
+  // Gölge
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(-24, -11, 52, 26);
+
+  // Turuncu Supra Gövde (Fast & Furious tarzı)
+  ctx.fillStyle = '#ff5500';
+  ctx.beginPath();
+  ctx.roundRect(-26, -13, 52, 26, 6);
+  ctx.fill();
+
+  // Kaput havalandırma ve yan şeritler
+  ctx.fillStyle = '#1c1c24';
+  ctx.fillRect(4, -7, 14, 14); // Kaput detayı
+  ctx.fillStyle = '#22ee55'; // Yan grafik şerit
+  ctx.fillRect(-14, -12, 26, 3);
+  ctx.fillRect(-14, 9, 26, 3);
+
+  // Ön ve arka cam
+  ctx.fillStyle = '#111622';
+  ctx.beginPath();
+  ctx.roundRect(-8, -10, 16, 20, 3);
+  ctx.fill();
+
+  // Supra İkonik Arka Rüzgarlık (Spoiler)
+  ctx.fillStyle = '#111';
+  ctx.fillRect(-27, -14, 5, 28);
+  ctx.fillStyle = '#ff5500';
+  ctx.fillRect(-28, -14, 4, 28);
+
+  // Ön farlar
+  ctx.fillStyle = '#fff9c4';
+  ctx.fillRect(22, -10, 4, 5);
+  ctx.fillRect(22, 5, 4, 5);
+
+  // Fren lambaları
+  ctx.fillStyle = keys.down || keys.drift ? '#ff0000' : '#880000';
+  ctx.fillRect(-26, -10, 2, 5);
+  ctx.fillRect(-26, 5, 2, 5);
+
+  ctx.restore();
+}
+
+function drawMap() {
+  // Asfalt zemin
+  ctx.fillStyle = '#1e1e26';
+  ctx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
+
+  
